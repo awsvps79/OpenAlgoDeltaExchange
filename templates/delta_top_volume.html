@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Top 10 Crypto Futures by Volume — Delta Exchange | OpenAlgo</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #11151d;
+    --border: #1f2531;
+    --text: #e6e9ef;
+    --muted: #8a93a6;
+    --accent: #3b82f6;
+    --green: #16c784;
+    --red: #ea3943;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+    padding: 24px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  h1 span { color: var(--muted); font-weight: 400; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .meta b { color: var(--text); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  thead th {
+    text-align: right;
+    padding: 12px 14px;
+    color: var(--muted);
+    font-weight: 500;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  thead th:first-child, thead th:nth-child(2) { text-align: left; }
+  tbody td {
+    padding: 12px 14px;
+    text-align: right;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: rgba(255,255,255,0.03); }
+  td:first-child, td:nth-child(2) { text-align: left; }
+  .rank {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    width: 32px;
+  }
+  .symbol { font-weight: 600; }
+  .tag {
+    display: inline-block;
+    margin-left: 8px;
+    font-size: 11px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 6px;
+    vertical-align: middle;
+  }
+  .up { color: var(--green); }
+  .down { color: var(--red); }
+  .status { font-size: 13px; color: var(--muted); margin-top: 12px; }
+  .status.error { color: var(--red); }
+  .refresh-bar {
+    height: 2px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-top: 16px;
+  }
+  .refresh-bar > div {
+    height: 100%;
+    background: var(--accent);
+    width: 0%;
+    transition: width 1s linear;
+  }
+  .empty { text-align: center; color: var(--muted); padding: 32px 0; }
+  .sync-btn {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sync-btn:hover { filter: brightness(1.1); }
+  .sync-btn:disabled { opacity: 0.6; cursor: default; }
+  .sync-status { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .sync-status.error { color: var(--red); }
+  .sync-status.ok { color: var(--green); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1>Top 10 Crypto Futures by Volume <span>&middot; Delta Exchange</span></h1>
+    <div style="text-align: right;">
+      <div class="meta">Last updated: <b id="updated-at">—</b></div>
+      <button id="sync-btn" class="sync-btn" style="margin-top: 6px;" onclick="syncWatchlist()">
+        Sync to Watchlist
+      </button>
+      <div id="sync-status" class="sync-status"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <table id="data-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Symbol</th>
+          <th>Mark Price</th>
+          <th>24h Change</th>
+          <th>24h Volume (contracts)</th>
+          <th>24h Turnover (USD)</th>
+          <th>Open Interest (USD)</th>
+        </tr>
+      </thead>
+      <tbody id="data-body">
+        <tr><td colspan="7" class="empty">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div id="status" class="status">Fetching live data from Delta Exchange…</div>
+  <div class="refresh-bar"><div id="refresh-progress"></div></div>
+</div>
+
+<script>
+const REFRESH_SECONDS = 15;
+
+function fmtNum(v, decimals) {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = Number(v);
+  if (Number.isNaN(n)) return "—";
+  return n.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+function fmtUsd(v) {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = Number(v);
+  if (Number.isNaN(n)) return "—";
+  if (n >= 1e9) return "$" + (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return "$" + (n / 1e6).toFixed(2) + "M";
+  if (n >= 1e3) return "$" + (n / 1e3).toFixed(1) + "K";
+  return "$" + n.toFixed(2);
+}
+
+function priceDecimals(price) {
+  const n = Number(price);
+  if (Number.isNaN(n) || n === 0) return 2;
+  if (n < 1) return 5;
+  if (n < 100) return 4;
+  return 2;
+}
+
+function renderRows(rows) {
+  const tbody = document.getElementById("data-body");
+  if (!rows || rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="empty">No data available right now.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(r => {
+    const change = Number(r.ltp_change_24h);
+    const changeClass = Number.isNaN(change) ? "" : (change >= 0 ? "up" : "down");
+    const changeStr = Number.isNaN(change) ? "—" : (change >= 0 ? "+" : "") + change.toFixed(2) + "%";
+    const dec = priceDecimals(r.mark_price ?? r.close);
+    return `<tr>
+      <td class="rank">${r.rank}</td>
+      <td class="symbol">${r.symbol ?? "—"}<span class="tag">${(r.contract_type ?? "").replace("_", " ")}</span></td>
+      <td>${fmtNum(r.mark_price ?? r.close, dec)}</td>
+      <td class="${changeClass}">${changeStr}</td>
+      <td>${fmtNum(r.volume, 0)}</td>
+      <td>${fmtUsd(r.turnover_usd)}</td>
+      <td>${fmtUsd(r.oi_value_usd)}</td>
+    </tr>`;
+  }).join("");
+}
+
+async function loadData() {
+  const statusEl = document.getElementById("status");
+  try {
+    // Accept: application/json matters here, not just as a hint - the
+    // server's session guard (check_session_validity) uses it to decide
+    // whether a lapsed session gets a clean JSON 401 or an HTML redirect to
+    // the login page. Without it, a session that lapsed mid-visit would hand
+    // this fetch an HTML page to parse as JSON.
+    const res = await fetch("/delta-top-volume/api/data", {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const payload = await res.json();
+    if (payload.status !== "success") {
+      throw new Error(payload.message || "Unknown error");
+    }
+    renderRows(payload.data);
+    document.getElementById("updated-at").textContent = new Date().toLocaleTimeString();
+    statusEl.textContent = "Live — ranked by 24h USD turnover, refreshing every " + REFRESH_SECONDS + "s.";
+    statusEl.classList.remove("error");
+  } catch (err) {
+    statusEl.textContent = "Could not reach Delta Exchange: " + err.message;
+    statusEl.classList.add("error");
+  }
+}
+
+let autoSyncDone = false;
+
+async function syncWatchlist(isAuto) {
+  const btn = document.getElementById("sync-btn");
+  const statusEl = document.getElementById("sync-status");
+  if (!isAuto) {
+    btn.disabled = true;
+    statusEl.textContent = "Syncing…";
+    statusEl.classList.remove("error", "ok");
+  }
+  try {
+    // This is a POST, so Flask-WTF's global CSRFProtect checks it like any
+    // form submission - without a valid token it never reaches the route at
+    // all, it 400s and the app's own CSRF error handler (app.py) redirects
+    // back to the referring page instead of answering JSON, which is the
+    // "Unexpected token '<', <!DOCTYPE..." failure this used to surface as.
+    // The React app fetches its token from /auth/csrf-token and sends it as
+    // X-CSRFToken (see frontend/src/api/client.ts) - do the same here.
+    const csrfRes = await fetch("/auth/csrf-token", { cache: "no-store" });
+    const { csrf_token } = await csrfRes.json();
+    // Accept header reasoning as loadData() above - this route is also
+    // session-gated (it writes to the signed-in user's watchlist), so a
+    // lapsed session must come back as JSON here, not an HTML login page.
+    const res = await fetch("/delta-top-volume/api/sync-watchlist", {
+      method: "POST",
+      cache: "no-store",
+      headers: { Accept: "application/json", "X-CSRFToken": csrf_token },
+    });
+    const payload = await res.json();
+    if (payload.status !== "success") {
+      throw new Error(payload.message || "Unknown error");
+    }
+    statusEl.textContent = payload.message;
+    statusEl.classList.remove("error");
+    statusEl.classList.add("ok");
+  } catch (err) {
+    // Auto-sync failures used to be fully silent so a signed-out visitor
+    // wouldn't see a scary red banner on page load - but that also meant a
+    // *real* failure (session expired, Delta symbols not yet downloaded,
+    // etc.) left no trace anywhere, so "nothing showed up in the watchlist"
+    // was impossible to diagnose. Now it always logs to the console, and
+    // shows a muted (non-error-styled) note rather than nothing, so a
+    // signed-in user who was expecting the sidebar to fill in can tell why
+    // it didn't - without alarming someone who simply isn't logged in yet.
+    console.warn("[Delta Top Volume] watchlist sync failed:", err.message);
+    if (!isAuto) {
+      statusEl.textContent = "Could not sync: " + err.message;
+      statusEl.classList.remove("ok");
+      statusEl.classList.add("error");
+    } else {
+      statusEl.textContent = "Auto-sync didn't complete (" + err.message + ") - click \"Sync to Watchlist\" to retry.";
+      statusEl.classList.remove("ok", "error");
+    }
+  } finally {
+    if (!isAuto) btn.disabled = false;
+  }
+}
+
+function startRefreshCycle() {
+  let remaining = REFRESH_SECONDS;
+  const bar = document.getElementById("refresh-progress");
+  loadData();
+  bar.style.transition = "none";
+  bar.style.width = "0%";
+
+  setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      remaining = REFRESH_SECONDS;
+      loadData();
+      bar.style.transition = "none";
+      bar.style.width = "0%";
+      requestAnimationFrame(() => {
+        bar.style.transition = `width ${REFRESH_SECONDS}s linear`;
+        bar.style.width = "100%";
+      });
+    }
+  }, 1000);
+
+  requestAnimationFrame(() => {
+    bar.style.transition = `width ${REFRESH_SECONDS}s linear`;
+    bar.style.width = "100%";
+  });
+}
+
+startRefreshCycle();
+// A background service (services/delta_top_volume_sync_service.py) already
+// keeps the sidebar watchlist continuously current on its own timer, with no
+// page open at all - this is just an immediate, quiet sync on page visit so
+// a fresh page load doesn't have to wait out that timer's own interval to
+// show the current top 10. The button stays for whenever the ranking has
+// clearly shifted and a resync is wanted sooner than either timer.
+syncWatchlist(true);
+</script>
+</body>
+</html>
