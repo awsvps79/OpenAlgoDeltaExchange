@@ -184,5 +184,5 @@ SecretStorage==3.5.0; sys_platform == "linux"
 # production alone, which is the class of failure CLAUDE.md notes cannot be
 # reproduced on the dev server. 0.41.2 is the current release and declares
 # greenlet>=1.0 with no upper bound.
-gunicorn>=25.0,<26
+gunicorn>=27.0.1,<28
 eventlet==0.41.2
