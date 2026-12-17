@@ -446,6 +446,7 @@ export function ChartPane({
   const [fullscreen, setFullscreen] = useState(false)
   const [gridSub, setGridSub] = useState(false)
   const [volumeOn, setVolumeOn] = useState(true)
+  const [priceOn, setPriceOn] = useState(true)
   /**
    * The snapshot menu: saving and pasting are both wanted, so the camera asks.
    *
@@ -669,6 +670,7 @@ export function ChartPane({
             noteHistory(stats)
             setGrid(owner.gridState())
             setVolumeOn(owner.volumeVisible())
+            setPriceOn(owner.priceVisible())
             setReady(true)
             initializedCbRef.current?.(paneId, owner)
           })
@@ -1301,6 +1303,35 @@ export function ChartPane({
               <span className={TB_LABEL_2XL}>Indicators</span>
               {indicators.length > 0 && <span className={TB_COUNT}>{indicators.length}</span>}
             </button>
+          </Tip>
+
+          {/* Hides only the base chart's own drawing — candles, bars, or Renko
+            bricks, whatever the current chart type is — the way a broker
+            terminal's own price toggle does. The series keeps taking every
+            bar underneath, so every indicator and every movement-driven
+            transform keeps computing and updating off it unaffected; only
+            what is drawn changes. */}
+          <Tip
+            tip={{
+              title: priceOn ? 'Hide base chart' : 'Show base chart',
+              sub: 'Hides the candles, bars or bricks only — indicators keep updating off this data',
+            }}
+          >
+            <span className="inline-flex shrink-0">
+              <button
+                type="button"
+                aria-label="Toggle base chart visibility"
+                aria-pressed={!priceOn}
+                className={cn(TB_BTN, TB_ICON, !priceOn && TB_ON)}
+                onClick={() => {
+                  const next = !priceOn
+                  terminalRef.current?.setPriceVisible(next)
+                  setPriceOn(next)
+                }}
+              >
+                <ChromeIcon id={priceOn ? 'eye' : 'eye-off'} />
+              </button>
+            </span>
           </Tip>
 
           <Tip tip={{ title: 'Alerts', sub: 'Create and manage price alerts for this chart' }}>

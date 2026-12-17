@@ -1192,6 +1192,8 @@ export class TradingTerminal {
   private loadingOlder: { chart: ReturnType<typeof createChart>; ticket: number } | null = null
   private noMoreHistory = false
   private volumeOn = true
+  /** Base chart series (candles, bars, Renko bricks, ...) shown or hidden. */
+  private priceOn = true
   private gridV = true
   private gridH = true
   private drawShortcuts: Record<string, string> = {}
@@ -2718,6 +2720,11 @@ export class TradingTerminal {
       // chart opens on the base instead; the choice goes when one is next saved.
       this.price = priceSeries(base)
     }
+    // A rebuild makes a fresh series, so the hidden preference has to be
+    // re-applied rather than assumed. The series still takes data either way:
+    // hiding it never changes what the transform forms or what an indicator
+    // reads, only what is drawn.
+    if (!this.priceOn) this.price.applyOptions({ visible: false })
     // Tell the engine the instrument's tick. Without it the price scale treats
     // `minMove: 0` as "infer precision from the visible range", so RELIANCE at a
     // 0.05 tick renders a decimal short, drawings snap to an invented grid, and
@@ -3043,6 +3050,9 @@ export class TradingTerminal {
     // Absent means shown: only an explicit '0' hides it, so existing panes and
     // a first visit both keep volume.
     this.volumeOn = this.lsGet('vol') !== '0'
+    // Same reasoning for the base chart series (candles, bars, Renko bricks,
+    // ...): absent means shown.
+    this.priceOn = this.lsGet('price') !== '0'
     try {
       const raw = this.lsGet('chartsettings')
       const parsed = raw ? (JSON.parse(raw) as Record<string, string | number | boolean>) : null
@@ -5907,6 +5917,26 @@ export class TradingTerminal {
 
   volumeVisible(): boolean {
     return this.volumeOn
+  }
+
+  /**
+   * Show or hide the base chart series — candles, bars, Renko bricks, or
+   * whatever the current chart type draws — remembered per pane.
+   *
+   * Hidden rather than removed, the same as volume above: the series keeps
+   * taking every bar and tick exactly as before, so every indicator and every
+   * movement-driven transform (Heikin Ashi, Renko, range bars, ...) keeps
+   * computing and updating off the base chart data with nothing to notice.
+   * Toggling only ever changes what is drawn, never what is calculated.
+   */
+  setPriceVisible(on: boolean): void {
+    this.priceOn = on
+    this.price?.applyOptions({ visible: on })
+    this.lsSet('price', on ? '1' : '0')
+  }
+
+  priceVisible(): boolean {
+    return this.priceOn
   }
 
   /**

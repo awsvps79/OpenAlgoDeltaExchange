@@ -2,7 +2,7 @@ import importlib
 import os
 import re
 import time
-from datetime import datetime, date
+from datetime import date, datetime, timedelta
 from threading import Thread
 
 import pytz
@@ -45,18 +45,20 @@ def get_master_contract_cutoff(broker: str):
         daily before market open; 08:00 IST is a safe cache boundary.
 
     Crypto brokers (CRYPTO_BROKERS):
-        Reads CRYPTO_MASTER_CONTRACT_CUTOFF_TIME (default "00:00").
-        Timezone: UTC.  Crypto markets run 24/7 on UTC; new expiry series can
-        appear at any time.  The default "00:00" UTC means: cache is valid for
-        the current UTC calendar day — the first login of each UTC day fetches
-        fresh data, subsequent logins reuse it.
+        Reads CRYPTO_MASTER_CONTRACT_CUTOFF_TIME (default "12:00").
+        Timezone: UTC.  Delta Exchange's daily options expire at 5:30 PM IST,
+        which is 12:00 UTC, every day — that is the actual moment the
+        option/future universe rotates, not UTC midnight.  The default
+        "12:00" UTC means: a download before 12:00 UTC is stale once past
+        12:00 UTC on the same UTC day and is refreshed; a download at/after
+        12:00 UTC is cached until the next day's 12:00 UTC cutoff.
 
     Returns:
         tuple: (hour: int, minute: int, tz: tzinfo)
     """
     if broker.lower() in CRYPTO_BROKERS:
-        env_val = os.getenv("CRYPTO_MASTER_CONTRACT_CUTOFF_TIME", "00:00")
-        default = (0, 0)
+        env_val = os.getenv("CRYPTO_MASTER_CONTRACT_CUTOFF_TIME", "12:00")
+        default = (12, 0)
         env_name = "CRYPTO_MASTER_CONTRACT_CUTOFF_TIME"
         tz = UTC
         tz_label = "UTC"
@@ -91,7 +93,8 @@ def should_download_master_contract(broker):
     - If downloaded on a previous day: download fresh
 
     Indian brokers use IST and a default 08:00 IST cutoff.
-    Crypto brokers use UTC and a default 00:00 UTC cutoff (once per UTC day).
+    Crypto brokers use UTC and a default 12:00 UTC cutoff — Delta Exchange's
+    daily options expiry (5:30 PM IST).
 
     Returns:
         tuple: (should_download: bool, reason: str)
@@ -426,6 +429,14 @@ def start_master_contract_for_login(broker: str) -> str:
     Returns:
         "download", "cached" or "loaded": the path taken.
     """
+    # A crypto broker's session never expires (utils.session.get_session_expiry_time),
+    # so this login may be the only one for weeks: arm the recurring daily
+    # refresh here, on every login path, not only the ones that download.
+    try:
+        schedule_daily_crypto_refresh(broker)
+    except Exception:
+        logger.exception(f"Could not schedule the daily crypto refresh for {broker}")
+
     # The check reads only the last download time and broker, which
     # resetting the status row does not touch, so it can come first.
     should_download, reason = should_download_master_contract(broker)
@@ -587,6 +598,149 @@ def schedule_cutoff_refresh(broker: str, now: datetime | None = None) -> datetim
     return due_at
 
 
+# --- The recurring refresh for crypto brokers -------------------------------
+#
+# get_session_expiry_time() gives a crypto login a 365-day cookie and skips the
+# ~3 AM IST expiry that forces every Indian broker to log in again once per
+# trading day. That daily re-login is what makes should_download_master_contract
+# run again on its own; a crypto broker that never logs out never calls it
+# again either. schedule_cutoff_refresh() above only ever arms one catch-up for
+# the day a download already happened, so a long-running crypto session
+# downloaded its option and future universe once at login and then never
+# refreshed it again: a contract that expired mid-day was never replaced by the
+# one Delta Exchange had already listed, and the option chain's expiry dropdown
+# stayed on the expired date until the operator logged out and back in. This
+# loop re-arms itself at every following cutoff, for as long as the broker
+# stays the one logged in, so the swap happens on its own.
+#
+# A restart does not log back in either: database.cache_restoration restores
+# the symbol cache from whatever the last download produced, with no call to
+# should_download_master_contract, so a restart alone never refreshes a stale
+# contract — only catch_up_crypto_master_contract(), called once from app.py
+# after cache restoration, does. Without it a contract that was already stale
+# when the process restarted stayed stale until the next cutoff, which the
+# daily loop armed here only for the *following* day whenever today's had
+# already passed (issue reported: a restart right after the 5:30 PM IST Delta
+# Exchange expiry kept serving the expired day's option chain until the next
+# day's cutoff, a further 24 hours away).
+
+_crypto_daily_refresh_lock = real_threading.Lock()
+#: Brokers with a daily refresh loop currently armed (sleeping or running).
+_crypto_daily_refresh_armed: set[str] = set()
+
+
+def _next_cutoff_at(broker: str, now: datetime | None = None) -> datetime:
+    """The next time ``broker``'s cutoff falls (today if still ahead, else tomorrow)."""
+    cutoff_hour, cutoff_minute, tz = get_master_contract_cutoff(broker)
+    now_tz = now.astimezone(tz) if now is not None else datetime.now(tz)
+    cutoff_at = now_tz.replace(hour=cutoff_hour, minute=cutoff_minute, second=0, microsecond=0)
+    if cutoff_at <= now_tz:
+        cutoff_at += timedelta(days=1)
+    return cutoff_at
+
+
+@releases_scoped_sessions
+def _await_daily_crypto_refresh(broker: str, due_at: datetime) -> None:
+    from utils.broker_keys import live_broker
+
+    try:
+        while True:
+            remaining = (due_at - datetime.now(due_at.tzinfo)).total_seconds()
+            if remaining <= 0:
+                break
+            # In steps, so a clock change or a suspended host is noticed, and so
+            # a sign-out or broker switch stops this loop within a minute.
+            time.sleep(min(remaining, 60))
+            if live_broker() != broker:
+                logger.info(f"Daily master contract refresh for {broker} stopped: not logged in")
+                return
+        for attempt in range(_CUTOFF_REFRESH_ATTEMPTS):
+            if attempt:
+                time.sleep(_CUTOFF_REFRESH_RETRY_SECONDS)
+            result = run_cutoff_refresh(broker)
+            if result == "not logged in":
+                return  # A later login re-arms this; nothing left to refresh.
+            if result != "busy":
+                break
+        else:
+            logger.warning(
+                f"Daily master contract refresh for {broker} gave up: a download kept running. "
+                "It will try again at the next cutoff."
+            )
+    except Exception:
+        logger.exception(f"Daily master contract refresh failed for {broker}")
+    finally:
+        with _crypto_daily_refresh_lock:
+            _crypto_daily_refresh_armed.discard(broker)
+    # Re-arm for the next cutoff regardless of this run's outcome (short of a
+    # sign-out, handled above), so one slow or failed refresh does not silently
+    # end the daily rotation for the rest of a session that can run for weeks.
+    schedule_daily_crypto_refresh(broker)
+
+
+def schedule_daily_crypto_refresh(broker: str) -> datetime | None:
+    """Keep ``broker``'s master contract refreshing once every cutoff, forever.
+
+    Call this once, after a crypto login, a crypto master contract download, or
+    at startup for a crypto broker whose cache was restored without a fresh
+    download. It re-arms itself at every following cutoff for as long as that
+    broker stays the one logged in; a sign-out or a switch to another broker
+    ends the loop, and the next crypto login arms it again.
+
+    A no-op for a non-crypto broker: its daily ~3 AM IST re-login already runs
+    should_download_master_contract on its own.
+
+    Returns:
+        The next cutoff the refresh is armed for, or None (not a crypto broker,
+        no broker, or already armed).
+    """
+    if not broker or broker.lower() not in CRYPTO_BROKERS:
+        return None
+    with _crypto_daily_refresh_lock:
+        if broker in _crypto_daily_refresh_armed:
+            return None  # Already armed; the running loop re-arms itself.
+        _crypto_daily_refresh_armed.add(broker)
+    due_at = _next_cutoff_at(broker)
+    try:
+        Thread(
+            target=_await_daily_crypto_refresh,
+            args=(broker, due_at),
+            daemon=True,
+            name=f"crypto-master-contract-daily-refresh-{broker}",
+        ).start()
+    except BaseException:
+        with _crypto_daily_refresh_lock:
+            _crypto_daily_refresh_armed.discard(broker)
+        raise
+    logger.info(
+        f"Crypto master contract for {broker} will refresh daily, next at "
+        f"{due_at.strftime('%H:%M %Z on %d-%b-%y')}"
+    )
+    return due_at
+
+
+def catch_up_crypto_master_contract(broker: str) -> bool:
+    """Download now if ``broker``'s restored cache is already stale at startup.
+
+    Call once, after cache restoration, for the broker whose symbol cache was
+    just restored. A no-op for a non-crypto broker or one with nothing to
+    catch up: schedule_daily_crypto_refresh() only arms the *next* cutoff, so
+    a crypto broker whose last download already predates the current cutoff
+    window when the process restarts would otherwise stay on that stale
+    contract until that next cutoff arrives, which can be most of a day away.
+
+    Returns:
+        True if a catch-up download was started, False otherwise.
+    """
+    if not broker or broker.lower() not in CRYPTO_BROKERS:
+        return False
+    should_download, reason = should_download_master_contract(broker)
+    if not should_download:
+        return False
+    logger.info(f"Master contract for {broker} is stale at startup ({reason}); downloading now")
+    return try_start_master_contract_download(broker, reset_status=True)
+
+
 def async_master_contract_download(broker):
     """
     Asynchronously download the master contract and emit a WebSocket event upon completion,
@@ -688,6 +842,15 @@ def _download_master_contract(broker):
             schedule_cutoff_refresh(broker)
         except Exception:
             logger.exception(f"Could not schedule the cutoff refresh for {broker}")
+
+        # A crypto broker's session never expires, so no daily re-login will
+        # ever call should_download_master_contract again on its own: arm the
+        # recurring daily refresh so the option/future universe keeps rotating
+        # with Delta Exchange's own listings for as long as this login lasts.
+        try:
+            schedule_daily_crypto_refresh(broker)
+        except Exception:
+            logger.exception(f"Could not schedule the daily crypto refresh for {broker}")
 
     except Exception as e:
         logger.exception(f"Error during master contract download for {broker}: {str(e)}")

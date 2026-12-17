@@ -88,6 +88,8 @@ vi.mock('@/lib/trading/terminal', () => ({
     applyTheme = vi.fn()
     gridState = () => ({ vertical: true, horizontal: true })
     volumeVisible = () => false
+    priceVisible = () => true
+    setPriceVisible = vi.fn()
     drawStats = () => ({
       count: 0,
       canUndo: false,

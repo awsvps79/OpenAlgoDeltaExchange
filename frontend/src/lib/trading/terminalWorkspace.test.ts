@@ -155,6 +155,34 @@ describe('workspace pane preference ownership', () => {
     expect(localStorage.getItem('oa-trading-p0-magnet')).toBe('1')
   })
 
+  it('hides and shows the base chart series independently of volume, remembered per pane', () => {
+    const { instance } = terminal()
+    expect(instance.priceVisible()).toBe(true)
+    instance.setPriceVisible(false)
+    expect(instance.priceVisible()).toBe(false)
+    expect(localStorage.getItem('oa-trading-p0-price')).toBe('0')
+    expect(instance.volumeVisible()).toBe(true)
+    instance.setPriceVisible(true)
+    expect(instance.priceVisible()).toBe(true)
+    expect(localStorage.getItem('oa-trading-p0-price')).toBe('1')
+  })
+
+  it('restores a hidden base chart from staged preferences, independent of volume', () => {
+    const staged = new Map([
+      ['oa-trading-p0-price', '0'],
+      ['oa-trading-p0-vol', '1'],
+    ])
+    const preferences = {
+      getItem: (key: string) => staged.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        staged.set(key, value)
+      },
+    }
+    const { instance } = terminal(preferences)
+    expect(instance.priceVisible()).toBe(false)
+    expect(instance.volumeVisible()).toBe(true)
+  })
+
   it('keeps ordinary browser preferences and the existing primary-pane migration', () => {
     localStorage.setItem('-magnet', '1')
     const { instance } = terminal()

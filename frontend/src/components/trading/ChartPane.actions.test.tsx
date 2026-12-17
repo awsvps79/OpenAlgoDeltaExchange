@@ -64,6 +64,8 @@ vi.mock('@/lib/trading/terminal', () => ({
     replayLoadingBars = () => false
     gridState = () => ({ vertical: true, horizontal: true })
     volumeVisible = () => true
+    priceVisible = () => true
+    setPriceVisible = vi.fn()
     drawStats = () => ({
       count: 0,
       canUndo: true,
@@ -407,5 +409,17 @@ describe('study rows and Alerts in the chart menu', () => {
     expect(await view.findByRole('tooltip')).toHaveTextContent('Orders are never undone')
     fireEvent.click(undo)
     expect(owner.historyPress).toHaveBeenCalledWith('undo')
+  })
+
+  it('hides and shows the base chart series from a single toolbar button, for every chart type', async () => {
+    const { view, owner } = await mount(null)
+    const toggle = view.getByRole('button', { name: 'Toggle base chart visibility' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(owner.setPriceVisible).toHaveBeenCalledWith(false)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(toggle)
+    expect(owner.setPriceVisible).toHaveBeenCalledWith(true)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
   })
 })

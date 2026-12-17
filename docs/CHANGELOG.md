@@ -8,6 +8,18 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Crypto: the option chain keeps rotating to the next expiry on its own
+
+- **A crypto login that stays signed in for days now keeps its option and
+  future list current, not just on day one.** A crypto session never needs to
+  log in again, and nothing else was asking Delta Exchange for the next
+  contracts once the first day's were downloaded. An expiry that had already
+  settled stayed selected in the option chain, with nothing newer ever
+  appearing, until you logged out and back in or restarted OpenAlgo. The list
+  now refreshes itself once a day in the background for as long as you stay
+  logged in, so a newly listed expiry takes the place of one that just
+  settled.
+
 ### Agent: a connector's own view in the chat (MCP Apps)
 
 - **A connector that draws shows its drawing.** When a connector's tool comes

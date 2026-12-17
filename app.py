@@ -1158,12 +1158,37 @@ def _restore_caches_background():
             # A contract downloaded today before the cutoff, by a run that
             # stopped before the cutoff: refresh it then, as that run would
             # have (issue #2533).
+            restored_broker = (cache_result.get("symbol_cache") or {}).get("broker")
             try:
                 from utils.auth_utils import schedule_cutoff_refresh
 
-                schedule_cutoff_refresh((cache_result.get("symbol_cache") or {}).get("broker"))
+                schedule_cutoff_refresh(restored_broker)
             except Exception:
                 logger.exception("Could not schedule the master contract cutoff refresh")
+
+            # A restart picks up a crypto broker's cache as-is, with no smart-
+            # download check: a contract already stale when the process
+            # restarted (the cutoff had already passed) would otherwise stay
+            # stale until the next cutoff, which can be most of a day away.
+            # Catch it up immediately, the same way a login would.
+            try:
+                from utils.auth_utils import catch_up_crypto_master_contract
+
+                catch_up_crypto_master_contract(restored_broker)
+            except Exception:
+                logger.exception("Could not catch up the restored crypto master contract")
+
+            # A restart picks up a crypto broker's cache as-is, with no login
+            # event to re-arm its daily refresh: arm it here too, or a crypto
+            # session that was already rotating daily goes back to downloading
+            # its option/future universe once and never again until the next
+            # restart or re-login.
+            try:
+                from utils.auth_utils import schedule_daily_crypto_refresh
+
+                schedule_daily_crypto_refresh(restored_broker)
+            except Exception:
+                logger.exception("Could not schedule the daily crypto master contract refresh")
 
             if cache_result["success"]:
                 symbol_count = cache_result["symbol_cache"].get("symbols_loaded", 0)
