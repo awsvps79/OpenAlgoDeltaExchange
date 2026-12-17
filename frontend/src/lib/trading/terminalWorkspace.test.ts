@@ -161,7 +161,7 @@ describe('workspace pane preference ownership', () => {
     instance.setPriceVisible(false)
     expect(instance.priceVisible()).toBe(false)
     expect(localStorage.getItem('oa-trading-p0-price')).toBe('0')
-    expect(instance.volumeVisible()).toBe(true)
+    expect(instance.volumeVisible()).toBe(false)
     instance.setPriceVisible(true)
     expect(instance.priceVisible()).toBe(true)
     expect(localStorage.getItem('oa-trading-p0-price')).toBe('1')
@@ -207,7 +207,7 @@ describe('workspace pane preference ownership', () => {
     })
     const { instance, callbacks } = terminal()
     expect(instance.drawStats().magnet).toBe(false)
-    expect(instance.volumeVisible()).toBe(true)
+    expect(instance.volumeVisible()).toBe(false)
     expect(callbacks.onToast).toHaveBeenCalledTimes(1)
     expect(callbacks.onToast).toHaveBeenCalledWith(
       expect.stringMatching(/preferences.*unavailable/i),

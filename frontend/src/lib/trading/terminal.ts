@@ -1191,7 +1191,8 @@ export class TradingTerminal {
   /** History paging: in-flight guard, and whether the broker ran out. */
   private loadingOlder: { chart: ReturnType<typeof createChart>; ticket: number } | null = null
   private noMoreHistory = false
-  private volumeOn = true
+  /** Hidden by default on every symbol and chart type until the trader turns it on. */
+  private volumeOn = false
   /** Base chart series (candles, bars, Renko bricks, ...) shown or hidden. */
   private priceOn = true
   private gridV = true
@@ -3047,9 +3048,12 @@ export class TradingTerminal {
       this.gridV = grid[0] === '1'
       this.gridH = grid[1] === '1'
     }
-    // Absent means shown: only an explicit '0' hides it, so existing panes and
-    // a first visit both keep volume.
-    this.volumeOn = this.lsGet('vol') !== '0'
+    // Absent means hidden: only an explicit '1' shows it, so a first visit
+    // and every existing pane that never touched the toggle default to no
+    // volume bars, on every symbol and chart type. A trader who has already
+    // turned volume on keeps that choice either way, since the toggle always
+    // writes an explicit '0' or '1' (see setVolumeVisible).
+    this.volumeOn = this.lsGet('vol') === '1'
     // Same reasoning for the base chart series (candles, bars, Renko bricks,
     // ...): absent means shown.
     this.priceOn = this.lsGet('price') !== '0'
